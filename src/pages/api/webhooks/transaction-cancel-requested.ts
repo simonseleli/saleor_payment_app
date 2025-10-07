@@ -16,10 +16,11 @@ import { createLogger } from "@/lib/logger/create-logger";
 import { wrapWithLoggerContext } from "@/lib/logger/logger-context";
 import { withOtel } from "@/lib/otel/otel-wrapper";
 import { loggerContext } from "@/logger-context";
+import braintree from "braintree";
 
 export const transactionCancelationRequestedWebhook =
   new SaleorSyncWebhook<TransactionCancelRequestedEventFragment>({
-    name: "Transaction cancelation Requested",
+    name: "Transaction Cancelation Requested",
     webhookPath: "api/webhooks/transaction-cancel-requested",
     event: "TRANSACTION_CANCELATION_REQUESTED",
     apl: saleorApp.apl,
@@ -28,7 +29,7 @@ export const transactionCancelationRequestedWebhook =
 
 export default wrapWithLoggerContext(
   withOtel(
-    transactionCancelationRequestedWebhook.createHandler((req, res, ctx) => {
+    transactionCancelationRequestedWebhook.createHandler(async (req, res, ctx) => {
       const logger = createLogger("transaction-cancelation-requested");
       const { payload } = ctx;
 
@@ -49,7 +50,7 @@ export default wrapWithLoggerContext(
           amount: 0,
         };
 
-        logger.info("Returning error response from Saleor", { response: failureResponse });
+        logger.info("Returning error response to Saleor", { response: failureResponse });
 
         return res.status(200).json(failureResponse);
       }
@@ -58,19 +59,91 @@ export default wrapWithLoggerContext(
       const amount = parsedPayload.transaction.authorizedAmount.amount;
       const urlGenerator = new AppUrlGenerator(ctx.authData);
 
-      const successResponse: CancelationRequestedResponse = {
-        pspReference: uuidv7(),
-        // TODO: Add result customization
-        result: "CANCEL_SUCCESS",
-        message: "Great success!",
-        actions: getTransactionActions("CANCEL_SUCCESS"),
-        amount,
-        externalUrl: urlGenerator.getTransactionDetailsUrl(parsedPayload.transaction.id),
-      };
+      // Validate environment variables
+      const requiredEnvVars = [
+        "BRAINTREE_ENVIRONMENT",
+        "BRAINTREE_MERCHANT_ID",
+        "BRAINTREE_PUBLIC_KEY",
+        "BRAINTREE_PRIVATE_KEY",
+      ];
+      const missingEnvVars = requiredEnvVars.filter((envVar) => !process.env[envVar]);
+      if (missingEnvVars.length > 0) {
+        logger.error("Missing environment variables", { missing: missingEnvVars });
+        const errorResponse: CancelationRequestedResponse = {
+          pspReference: uuidv7(),
+          result: "CANCEL_FAILURE",
+          message: `Missing environment variables: ${missingEnvVars.join(", ")}`,
+          actions: [],
+          amount,
+        };
+        return res.status(200).json(errorResponse);
+      }
 
-      logger.info("Returning response to Saleor", { response: successResponse });
+      // Get original transaction ID
+      const originalPspReference = parsedPayload.transaction.pspReference;
+      if (!originalPspReference) {
+        logger.warn("Missing original pspReference");
+        const errorResponse: CancelationRequestedResponse = {
+          pspReference: uuidv7(),
+          result: "CANCEL_FAILURE",
+          message: "Missing original transaction reference",
+          actions: [],
+          amount,
+        };
+        return res.status(200).json(errorResponse);
+      }
 
-      return res.status(200).json(successResponse);
+      // Initialize Braintree gateway
+      const gateway = new braintree.BraintreeGateway({
+        environment: braintree.Environment[process.env.BRAINTREE_ENVIRONMENT || "Sandbox"],
+        merchantId: process.env.BRAINTREE_MERCHANT_ID!,
+        publicKey: process.env.BRAINTREE_PUBLIC_KEY!,
+        privateKey: process.env.BRAINTREE_PRIVATE_KEY!,
+      });
+
+      try {
+        const result = await gateway.transaction.void(originalPspReference);
+
+        if (!result.success) {
+          logger.warn("Braintree transaction void failed", { message: result.message });
+          const errorMessage = result.message || "Transaction void failed";
+          const failureResponse: CancelationRequestedResponse = {
+            pspReference: uuidv7(),
+            result: "CANCEL_FAILURE",
+            message: errorMessage,
+            actions: [],
+            amount,
+          };
+          logger.info("Returning failure response to Saleor", { response: failureResponse });
+          return res.status(200).json(failureResponse);
+        }
+
+        logger.info("Braintree transaction voided successfully", { transactionId: result.transaction.id });
+
+        const successResponse: CancelationRequestedResponse = {
+          pspReference: result.transaction.id,
+          result: "CANCEL_SUCCESS",
+          message: "Transaction cancelled successfully",
+          actions: getTransactionActions("CANCEL_SUCCESS"),
+          amount,
+          externalUrl: urlGenerator.getTransactionDetailsUrl(parsedPayload.transaction.id),
+        };
+
+        logger.info("Returning success response to Saleor", { response: successResponse });
+
+        return res.status(200).json(successResponse);
+      } catch (error) {
+        logger.error("Error processing Braintree transaction void", { error });
+        const errorResponse: CancelationRequestedResponse = {
+          pspReference: uuidv7(),
+          result: "CANCEL_FAILURE",
+          message: (error as Error).message || "Failed to process transaction cancellation",
+          actions: [],
+          amount,
+        };
+        logger.info("Returning error response to Saleor", { response: errorResponse });
+        return res.status(200).json(errorResponse);
+      }
     }),
     "/api/webhooks/transaction-cancel-requested"
   ),

@@ -44,6 +44,8 @@
     "@trpc/server": "10.45.2",
     "@urql/exchange-auth": "1.0.0",
     "@vitejs/plugin-react": "4.2.1",
+    "braintree": "3.33.1",
+    "braintree-web-drop-in": "1.45.1",
     "graphql": "16.8.1",
     "graphql-tag": "2.12.6",
     "jsdom": "20.0.3",

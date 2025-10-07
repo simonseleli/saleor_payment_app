@@ -18,25 +18,18 @@ import {
   useProductListQuery,
   useUpdateDeliveryMutation,
 } from "@/generated/graphql";
-import { TransactionEventType, transactionEventTypeSchema } from "@/modules/validation/common";
-import React from "react";
-import { SyncWebhookRequestData } from "@/modules/validation/sync-transaction";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/router";
-
-interface TransactionResponseOptions {
-  value: TransactionEventType;
-  label: TransactionEventType;
-}
+import dropin from "braintree-web-drop-in";
+// import { dataCollector } from "braintree-web/data-collector";
 
 const CheckoutPage = () => {
   const router = useRouter();
   const { appBridge, appBridgeState } = useAppBridge();
-  const [response, setResponse] = React.useState<TransactionResponseOptions>({
-    value: "CHARGE_SUCCESS",
-    label: "CHARGE_SUCCESS",
-  });
-  const [channelSlug, setChannelSlug] = React.useState<string>("");
-  const [includePspReference, setIncludePspReference] = React.useState<boolean>(true);
+  const [channelSlug, setChannelSlug] = useState<string>("");
+  const [clientToken, setClientToken] = useState<string | null>(null);
+  const [dropInInstance, setDropInInstance] = useState<any>(null);
+  const dropInContainerRef = useRef<HTMLDivElement>(null);
 
   const [{ data: channelsData, fetching: fetchingChannels }] = useChannelsListQuery();
   const [{ data: productsData, fetching: fetchingProducts }] = useProductListQuery({
@@ -46,6 +39,48 @@ const CheckoutPage = () => {
   const [checkoutCreateResult, checkoutCreateExecute] = useCreateCheckoutMutation();
 
   const [deliveryUpdateResult, deliveryUpdateExecute] = useUpdateDeliveryMutation();
+  const [transactionInitializeResult, transactionInitializeExecute] = useInitializeTransactionMutation();
+  const [completeCheckoutResult, completeCheckoutExecute] = useCompleteCheckoutMutation();
+
+  // Fetch Braintree client token
+  useEffect(() => {
+    const fetchClientToken = async () => {
+      const response = await fetch("/api/braintree-client-token");
+      const data = await response.json();
+      if (data.clientToken) {
+        setClientToken(data.clientToken);
+      } else {
+        console.error("Failed to fetch client token");
+      }
+    };
+    fetchClientToken();
+  }, []);
+
+  // Initialize Braintree Drop-in with 3DS
+  useEffect(() => {
+    if (clientToken && dropInContainerRef.current) {
+      dropin.create({
+        authorization: clientToken,
+        container: dropInContainerRef.current,
+        threeDSecure: false, // Enable 3DS ( i can set true to enable OTP )
+        dataCollector: false, // Enable device data for fraud detection
+        card: {
+          overrides: {
+            fields: {
+              number: { placeholder: "Card Number" },
+              cvv: { placeholder: "CVV" },
+              postalCode: { placeholder: "Postal Code" },
+            },
+          },
+        },
+      }).then((instance: any) => {
+        setDropInInstance(instance);
+      }).catch((error: any) => {
+        console.error("Error creating Drop-in:", error);
+      });
+    }
+  }, [clientToken]);
+
   const handleExecuteDeliveryUpdate = () => {
     deliveryUpdateExecute({
       id: checkoutCreateResult.data?.checkoutCreate?.checkout?.id ?? "",
@@ -53,21 +88,31 @@ const CheckoutPage = () => {
     });
   };
 
-  const [transactionInitializeResult, transactionInitializeExecute] =
-    useInitializeTransactionMutation();
+  const handleExecuteInitializeTransaction = async () => {
+    if (!dropInInstance) {
+      alert("Payment form not ready");
+      return;
+    }
 
-  const [completeCheckoutResult, completeCheckoutExecute] = useCompleteCheckoutMutation();
-
-  const handleExecuteInitializeTransaction = () => {
-    transactionInitializeExecute({
-      id: checkoutCreateResult.data?.checkoutCreate?.checkout?.id ?? "",
-      data: {
-        event: {
-          type: response.value,
-          includePspReference,
+    try {
+      const amount = checkoutCreateResult.data?.checkoutCreate?.checkout?.totalPrice?.gross?.amount || 100;
+      const { nonce, deviceData } = await dropInInstance.requestPaymentMethod({
+        threeDSecure: {
+          amount: amount.toString()
         },
-      } as SyncWebhookRequestData,
-    });
+      });
+      const result = await transactionInitializeExecute({
+        id: checkoutCreateResult.data?.checkoutCreate?.checkout?.id ?? "",
+        data: { nonce, deviceData },
+      });
+      // Handle 3DS challenge redirect
+      if (result.data?.transactionInitialize?.transactionEvent?.result === "AUTHORIZATION_ACTION_REQUIRED" && result.data?.transactionInitialize?.transactionEvent?.externalUrl) {
+        window.location.href = result.data.transactionInitialize.transactionEvent.externalUrl;
+      }
+    } catch (error) {
+      console.error("Error getting payment nonce:", error);
+      alert("Payment form error: " + (error.message || "Unknown error"));
+    }
   };
 
   const handleExecuteCheckoutCreate = () => {
@@ -107,7 +152,7 @@ const CheckoutPage = () => {
     <>
       <Box display="flex" flexDirection="column" alignItems="center" gap={4}>
         <Text size={8} marginTop={4}>
-          Quick checkout tool
+          Quick checkout tool with Braintree
         </Text>
         <Box display="flex" gap={4} marginTop={2} alignItems="center">
           <Button
@@ -125,10 +170,10 @@ const CheckoutPage = () => {
           </Button>
           <ArrowRightIcon />
           <Button
-            disabled={!checkoutCreateResult.data}
+            disabled={!checkoutCreateResult.data || !dropInInstance}
             onClick={() => handleExecuteInitializeTransaction()}
           >
-            Initialize transaction
+            Initialize transaction (with Braintree)
           </Button>
           <ArrowRightIcon />
           <Button
@@ -149,27 +194,10 @@ const CheckoutPage = () => {
             }))}
           />
         </Box>
-        <Box display="flex" gap={2} alignItems="center">
-          <Text>Select transaction response:</Text>
-          <Combobox
-            // label="Transaction response"
-            options={transactionEventTypeSchema.options.map((value) => ({
-              label: value,
-              value,
-            }))}
-            value={response}
-            onChange={(value) => setResponse(value as TransactionResponseOptions)}
-            size="small"
-            __width="250px"
-          />
-        </Box>
-        <Box>
-          <Toggle
-            pressed={includePspReference}
-            onPressedChange={(pressed) => setIncludePspReference(pressed)}
-          >
-            <Text>Return pspReference</Text>
-          </Toggle>
+        <Box marginTop={4} __width="full">
+          <Text fontWeight="bold">Payment Form (Braintree):</Text>
+          <div ref={dropInContainerRef} style={{ height: "300px" }} />
+          {!clientToken && <Text>Loading payment form...</Text>}
         </Box>
         {checkoutCreateResult.data && (
           <Box display="flex" flexDirection="column" gap={4}>
@@ -240,6 +268,11 @@ const CheckoutPage = () => {
                     </Box>
                   )}
                 </>
+              )}
+              {transactionInitializeResult.error && (
+                <Text color="critical1" fontWeight="bold">
+                  Transaction error: {transactionInitializeResult.error.message || "Unknown error"}
+                </Text>
               )}
             </Box>
 

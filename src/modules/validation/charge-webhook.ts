@@ -16,6 +16,10 @@ export const chargeRequestedInputSchema = z
     }),
     transaction: z.object({
       id: z.string(),
+      pspReference: z.string({
+        required_error: "Transaction pspReference cannot be missing",
+        invalid_type_error: "Transaction pspReference must be a string",
+      }).optional(), // Optional to handle cases where no prior authorization exists
       authorizedAmount: z.object({
         amount: z
           .number()

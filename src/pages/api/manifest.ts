@@ -2,7 +2,7 @@ import { createManifestHandler } from "@saleor/app-sdk/handlers/next";
 import { AppManifest } from "@saleor/app-sdk/types";
 
 import packageJson from "../../../package.json";
-import { paymentGatewayInitializeSessionWebhook } from "./webhooks/payment-gateway-initialize-session";
+// import { paymentGatewayInitializeSessionWebhook } from "./webhooks/payment-gateway-initialize-session";
 import { transactionInitializeSessionWebhook } from "./webhooks/transaction-initialize-session";
 import { transactionProcessSessionWebhook } from "./webhooks/transaction-process-session";
 import { transactionRefundRequestedWebhook } from "./webhooks/transaction-refund-requested";
@@ -29,7 +29,7 @@ export default wrapWithLoggerContext(
         const apiBaseURL = process.env.APP_API_BASE_URL ?? appBaseUrl;
 
         const manifest: AppManifest = {
-          name: "Dummy Payment App",
+          name: "Custom Braintree Payment App",
           tokenTargetUrl: `${apiBaseURL}/api/register`,
           appUrl: iframeBaseUrl,
           /**
@@ -46,7 +46,7 @@ export default wrapWithLoggerContext(
             "HANDLE_PAYMENTS",
             "MANAGE_ORDERS",
           ],
-          id: "saleor.io.dummy-payment-app",
+          id: "custom.braintree",
           version: packageJson.version,
           /**
            * Configure webhooks here. They will be created in Saleor during installation
@@ -57,7 +57,7 @@ export default wrapWithLoggerContext(
            * https://github.com/saleor/saleor-app-sdk/blob/main/docs/saleor-webhook.md
            */
           webhooks: [
-            paymentGatewayInitializeSessionWebhook.getWebhookManifest(apiBaseURL),
+            // paymentGatewayInitializeSessionWebhook.getWebhookManifest(apiBaseURL),
             transactionInitializeSessionWebhook.getWebhookManifest(apiBaseURL),
             transactionProcessSessionWebhook.getWebhookManifest(apiBaseURL),
             transactionRefundRequestedWebhook.getWebhookManifest(apiBaseURL),
@@ -69,7 +69,7 @@ export default wrapWithLoggerContext(
            * https://docs.saleor.io/docs/3.x/developer/extending/apps/extending-dashboard-with-apps
            */
           extensions: [],
-          author: "Saleor Commerce",
+          author: "ICTPACK SOLUTIONS",
           brand: {
             logo: {
               default: `${apiBaseURL}/logo.png`,

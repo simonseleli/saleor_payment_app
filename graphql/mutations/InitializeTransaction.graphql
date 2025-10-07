@@ -1,7 +1,7 @@
 mutation InitializeTransaction($id: ID!, $data: JSON!) {
   transactionInitialize(
     id: $id
-    paymentGateway: { id: "saleor.io.dummy-payment-app", data: $data }
+    paymentGateway: { id: "custom.braintree", data: $data }
   ) {
     errors {
       code

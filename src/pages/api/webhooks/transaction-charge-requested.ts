@@ -16,6 +16,7 @@ import { AppUrlGenerator } from "@/modules/url/app-url-generator";
 import { wrapWithLoggerContext } from "@/lib/logger/logger-context";
 import { withOtel } from "@/lib/otel/otel-wrapper";
 import { loggerContext } from "@/logger-context";
+import braintree from "braintree";
 
 export const transactionChargeRequestedWebhook =
   new SaleorSyncWebhook<TransactionChargeRequestedEventFragment>({
@@ -28,7 +29,7 @@ export const transactionChargeRequestedWebhook =
 
 export default wrapWithLoggerContext(
   withOtel(
-    transactionChargeRequestedWebhook.createHandler((req, res, ctx) => {
+    transactionChargeRequestedWebhook.createHandler(async (req, res, ctx) => {
       const logger = createLogger("transaction-charge-requested");
       const { payload } = ctx;
       const { amount } = payload.action;
@@ -50,7 +51,7 @@ export default wrapWithLoggerContext(
           amount,
         };
 
-        logger.info("Returning error response from Saleor", { response: failureResponse });
+        logger.info("Returning error response to Saleor", { response: failureResponse });
 
         return res.status(200).json(failureResponse);
       }
@@ -58,19 +59,93 @@ export default wrapWithLoggerContext(
       const parsedPayload = payloadResult.data;
       const urlGenerator = new AppUrlGenerator(ctx.authData);
 
-      const successResponse: ChargeRequestedResponse = {
-        pspReference: uuidv7(),
-        // TODO: Add result customization
-        result: "CHARGE_SUCCESS",
-        message: "Great success!",
-        actions: getTransactionActions("CHARGE_SUCCESS"),
-        amount,
-        externalUrl: urlGenerator.getTransactionDetailsUrl(parsedPayload.transaction.id),
-      };
+      // Validate environment variables
+      const requiredEnvVars = [
+        "BRAINTREE_ENVIRONMENT",
+        "BRAINTREE_MERCHANT_ID",
+        "BRAINTREE_PUBLIC_KEY",
+        "BRAINTREE_PRIVATE_KEY",
+      ];
+      const missingEnvVars = requiredEnvVars.filter((envVar) => !process.env[envVar]);
+      if (missingEnvVars.length > 0) {
+        logger.error("Missing environment variables", { missing: missingEnvVars });
+        const errorResponse: ChargeRequestedResponse = {
+          pspReference: uuidv7(),
+          result: "CHARGE_FAILURE",
+          message: `Missing environment variables: ${missingEnvVars.join(", ")}`,
+          actions: [],
+          amount,
+        };
+        return res.status(200).json(errorResponse);
+      }
 
-      logger.info("Returning response to Saleor", { response: successResponse });
+      // Initialize Braintree gateway
+      const gateway = new braintree.BraintreeGateway({
+        environment: braintree.Environment[process.env.BRAINTREE_ENVIRONMENT || "Sandbox"],
+        merchantId: process.env.BRAINTREE_MERCHANT_ID!,
+        publicKey: process.env.BRAINTREE_PUBLIC_KEY!,
+        privateKey: process.env.BRAINTREE_PRIVATE_KEY!,
+      });
 
-      return res.status(200).json(successResponse);
+      try {
+        const originalPspReference = parsedPayload.transaction.pspReference;
+        let result;
+
+        if (originalPspReference) {
+          // If pspReference exists, assume prior authorization and submit for settlement
+          result = await gateway.transaction.submitForSettlement(originalPspReference, amount.toString());
+        } else {
+          // No prior authorization; attempt a new sale with immediate settlement
+          logger.warn("No pspReference provided; attempting direct sale");
+          result = await gateway.transaction.sale({
+            amount: amount.toString(),
+            paymentMethodNonce: "fake-valid-nonce", // Fallback for testing; in production, you'd need a nonce
+            options: {
+              submitForSettlement: true,
+            },
+          });
+        }
+
+        if (!result.success) {
+          logger.warn("Braintree charge failed", { message: result.message });
+          const errorMessage = result.message || "Charge failed";
+          const failureResponse: ChargeRequestedResponse = {
+            pspReference: uuidv7(),
+            result: "CHARGE_FAILURE",
+            message: errorMessage,
+            actions: [],
+            amount,
+          };
+          logger.info("Returning failure response to Saleor", { response: failureResponse });
+          return res.status(200).json(failureResponse);
+        }
+
+        logger.info("Braintree charge processed successfully", { transactionId: result.transaction.id });
+
+        const successResponse: ChargeRequestedResponse = {
+          pspReference: result.transaction.id,
+          result: "CHARGE_SUCCESS",
+          message: "Charge processed successfully",
+          actions: getTransactionActions("CHARGE_SUCCESS"),
+          amount,
+          externalUrl: urlGenerator.getTransactionDetailsUrl(parsedPayload.transaction.id),
+        };
+
+        logger.info("Returning success response to Saleor", { response: successResponse });
+
+        return res.status(200).json(successResponse);
+      } catch (error) {
+        logger.error("Error processing Braintree charge", { error });
+        const errorResponse: ChargeRequestedResponse = {
+          pspReference: uuidv7(),
+          result: "CHARGE_FAILURE",
+          message: (error as Error).message || "Failed to process charge",
+          actions: [],
+          amount,
+        };
+        logger.info("Returning error response to Saleor", { response: errorResponse });
+        return res.status(200).json(errorResponse);
+      }
     }),
     "/api/webhooks/transaction-charge-requested"
   ),

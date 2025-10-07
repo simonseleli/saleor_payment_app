@@ -16,6 +16,11 @@ export const refundRequestedInputSchema = z
     }),
     transaction: z.object({
       id: z.string(),
+      // Adding pspReference validation
+      pspReference: z.string({
+        required_error: "Transaction pspReference cannot be missing",
+        invalid_type_error: "Transaction pspReference must be a string",
+      }), 
       chargedAmount: z.object({
         amount: z
           .number()
