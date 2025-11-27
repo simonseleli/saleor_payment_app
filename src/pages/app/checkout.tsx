@@ -42,7 +42,7 @@ const CheckoutPage = () => {
   const [transactionInitializeResult, transactionInitializeExecute] = useInitializeTransactionMutation();
   const [completeCheckoutResult, completeCheckoutExecute] = useCompleteCheckoutMutation();
 
-  // Fetch Braintree client token
+  // Fetch Braintree client token, (This made a query to server, to generate the token here via the frontend app)
   useEffect(() => {
     const fetchClientToken = async () => {
       const response = await fetch("/api/braintree-client-token");
@@ -56,7 +56,18 @@ const CheckoutPage = () => {
     fetchClientToken();
   }, []);
 
-  // Initialize Braintree Drop-in with 3DS
+// Initialize Braintree Drop-in with 3DS ( then  here, via the generated token, the token is checked and verified, to initializwe the braintree Drop-in UI )
+//   What dropin.create() does:
+
+// The Braintree JS SDK (imported as dropin from "braintree-web-drop-in") uses the authorization (client token) to authenticate with Braintree's servers.
+// It decodes the token and extracts config (e.g., merchant ID, environment).
+// Loads the Drop-in UI: Creates iframes for card inputs, styles them, and handles validation/tokenization.
+// If 3DS is enabled (threeDSecure: true), it prepares for liability shift (fraud protection).
+
+// No visible "issues": The UI loads asynchronously. If the token is valid, it just appears. If invalid (e.g., expired or wrong environment), Braintree's SDK throws an error to the console, but your code catches it silently—no alert to the user unless you add one.
+// Security: The token allows the SDK to tokenize cards into nonces without sending raw data to your server.
+
+
   useEffect(() => {
     if (clientToken && dropInContainerRef.current) {
       dropin.create({

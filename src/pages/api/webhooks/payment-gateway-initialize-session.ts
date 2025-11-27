@@ -1,3 +1,22 @@
+// POINT TO NOTE
+
+// I DONT USE PAYMENT_GATEWAY_INITIALIZE_SESSION BECAUSE I'M USING BRAIN_TREE_CLIENT_TOKEN, that handles client token generation
+
+// The setup i'm using is based on Saleor's Transactions API, which handles payments through synchronous webhooks like `TRANSACTION_INITIALIZE_SESSION` 
+// (for starting the payment) and `TRANSACTION_PROCESS_SESSION` (for handling any follow-up actions, such as completing a 3D Secure challenge if required). 
+// This is a valid and modern approach in Saleor for building payment apps, as it provides flexibility for custom flows while abstracting much of the complexity.
+
+
+// My app works without the `PAYMENT_GATEWAY_INITIALIZE_SESSION` webhook because:
+// - I'm handling client token generation separately via a custom API endpoint (`/api/braintree-client-token`), which the frontend fetches directly to 
+// initialize the Braintree Drop-in UI.
+// - The transaction initialization (via `transactionInitialize` mutation) receives the payment nonce (generated client-side by the Drop-in) in its `data` field 
+// and processes the full sale immediately in the `TRANSACTION_INITIALIZE_SESSION` webhook handler. This completes the charge or authorization in one step, 
+// without needing pre-initialization.
+// - Saleor's storefront or any custom Flutter app doesn't strictly require the gateway initialization step for this flow, as long as the nonce is valid and 
+// the backend can process it.
+
+
 // import { SaleorSyncWebhook } from "@saleor/app-sdk/handlers/next";
 // import { saleorApp } from "@/saleor-app";
 // import { PaymentGatewayInitializeSessionDocument } from "@/generated/graphql";

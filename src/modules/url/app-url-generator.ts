@@ -4,7 +4,8 @@ export class AppUrlGenerator {
   constructor(private authData: Pick<AuthData, "appId">) {}
 
   private getAppBaseUrlRelative(appId: string) {
-    return `dashboard/apps/${encodeURIComponent(appId)}/app/app`;
+    // Use /extensions/app/<appId>/app instead of /dashboard/apps/<appId>/app/app
+    return `extensions/app/${encodeURIComponent(appId)}/app`;
   }
 
   private getAppBaseUrlAbsolute(appId: string) {

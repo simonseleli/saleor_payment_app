@@ -2,7 +2,7 @@ import { createManifestHandler } from "@saleor/app-sdk/handlers/next";
 import { AppManifest } from "@saleor/app-sdk/types";
 
 import packageJson from "../../../package.json";
-// import { paymentGatewayInitializeSessionWebhook } from "./webhooks/payment-gateway-initialize-session";
+// import { paymentGatewayInitializeSessionWebhook } from "./webhooks/payment-gateway-initialize-session"; // I DONT USE PAYMENT_GATEWAY_INITIALIZE_SESSION BECAUSE I'M USING BRAIN_TREE_CLIENT_TOKEN, that handles client token generation
 import { transactionInitializeSessionWebhook } from "./webhooks/transaction-initialize-session";
 import { transactionProcessSessionWebhook } from "./webhooks/transaction-process-session";
 import { transactionRefundRequestedWebhook } from "./webhooks/transaction-refund-requested";
@@ -57,7 +57,7 @@ export default wrapWithLoggerContext(
            * https://github.com/saleor/saleor-app-sdk/blob/main/docs/saleor-webhook.md
            */
           webhooks: [
-            // paymentGatewayInitializeSessionWebhook.getWebhookManifest(apiBaseURL),
+            // paymentGatewayInitializeSessionWebhook.getWebhookManifest(apiBaseURL), // I DONT USE PAYMENT_GATEWAY_INITIALIZE_SESSION BECAUSE I'M USING BRAIN_TREE_CLIENT_TOKEN, that handles client token generation
             transactionInitializeSessionWebhook.getWebhookManifest(apiBaseURL),
             transactionProcessSessionWebhook.getWebhookManifest(apiBaseURL),
             transactionRefundRequestedWebhook.getWebhookManifest(apiBaseURL),
